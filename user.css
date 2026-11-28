@@ -301,10 +301,26 @@ html:root {
 .main-contextMenu-menu,
 [data-tippy-root] div:has(> [role="tooltip"]) {
   background: rgba(22, 22, 28, 0.55) !important;
-  -webkit-backdrop-filter: blur(28px) saturate(1.7);
-  backdrop-filter: blur(28px) saturate(1.7);
   box-shadow: var(--flood-edge), 0 16px 32px rgba(0, 0, 0, 0.4);
   border-radius: 10px;
+}
+/* The blur goes on a layer behind the menu, never on the menu list itself.
+   Submenus (Add to playlist, Share) are built inside the list, and a blur on
+   the list or any box around them traps them: they get positioned against it,
+   clipped by its scroll area, and their own blur can only see inside it. A
+   ::before layer is no one's parent, so every menu blurs the page directly. */
+[data-tippy-root]:has(> .main-contextMenu-menu, > * > .main-contextMenu-menu)::before,
+[data-tippy-root] div:has(> [role="tooltip"]) {
+  -webkit-backdrop-filter: blur(28px) saturate(1.7);
+  backdrop-filter: blur(28px) saturate(1.7);
+  border-radius: 10px;
+}
+[data-tippy-root]:has(> .main-contextMenu-menu, > * > .main-contextMenu-menu)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
 }
 
 /* Options menu (theme.js builds it). Small and only on screen while open, so
