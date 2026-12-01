@@ -84,6 +84,7 @@ jobs:
 
       - name: Missing Spicetify is explained
         run: |
+          $ErrorActionPreference = 'Continue'  # the error text is what this step reads
           Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA 'spicetify')
           $out = powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 2>&1 | Out-String
           if (-not $LASTEXITCODE -or $out -notmatch "Spicetify isn't installed") { $out; 'missing Spicetify not reported'; exit 1 }
