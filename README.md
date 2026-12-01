@@ -58,12 +58,15 @@ cd spicetify-glass-flood
 ./install.sh
 ```
 
-**Manually (Windows):** copy `user.css`, `color.ini` and `theme.js` into a folder named `GlassFlood` inside `%appdata%\spicetify\Themes`, then run:
+**Manually (Windows):** in PowerShell,
 
 ```powershell
-spicetify config current_theme GlassFlood color_scheme GlassFlood inject_css 1 replace_colors 1 inject_theme_js 1
-spicetify apply
+git clone https://github.com/Biilow/spicetify-glass-flood.git
+cd spicetify-glass-flood
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
+
+Or download the repo as a ZIP, unzip it, and run the last line inside the folder.
 
 **Keep it after Spotify updates (macOS):** Spotify updates wipe Spicetify, themes included. [Spicetify Updater](https://github.com/Biilow/spicetify-updater) puts it back automatically, checks Spotify still works, and rolls back if it doesn't.
 

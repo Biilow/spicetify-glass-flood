@@ -1,0 +1,91 @@
+# Checks install.ps1 on Windows PowerShell 5.1. Spicetify refuses to run as
+# administrator and CI runs as one, so a stand-in spicetify.exe records what the
+# installer asks of it instead.
+name: Windows installer
+on:
+  push:
+    paths: [install.ps1, .github/workflows/windows-installer.yml]
+  pull_request:
+    paths: [install.ps1, .github/workflows/windows-installer.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parses, and is plain ASCII
+        run: |
+          $errors = $null
+          $null = [Management.Automation.Language.Parser]::ParseFile("$pwd\install.ps1", [ref]$null, [ref]$errors)
+          if ($errors) { $errors; exit 1 }
+          if ([IO.File]::ReadAllBytes("$pwd\install.ps1") | Where-Object { $_ -gt 127 }) { 'install.ps1 has non-ASCII bytes'; exit 1 }
+
+      - name: PSScriptAnalyzer
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $found = Invoke-ScriptAnalyzer -Path install.ps1 -Severity Warning, Error
+          if ($found) { $found | Format-List; exit 1 }
+
+      - name: Build the stand-in spicetify.exe
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'spicetify'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Add-Type -OutputType ConsoleApplication -OutputAssembly (Join-Path $dir 'spicetify.exe') -TypeDefinition @'
+          using System;
+          using System.IO;
+          static class Stub {
+              static int Main(string[] args) {
+                  string line = string.Join(" ", args);
+                  File.AppendAllText(Environment.GetEnvironmentVariable("STUB_LOG"), line + "\n");
+                  if (args.Length > 0 && args[0] == "path") Console.WriteLine(Environment.GetEnvironmentVariable("STUB_USERDATA"));
+                  return args.Length > 0 && args[0] == Environment.GetEnvironmentVariable("STUB_FAIL") ? 3 : 0;
+              }
+          }
+          '@
+
+      - name: Installs and applies
+        run: |
+          $env:STUB_LOG = "$env:RUNNER_TEMP\calls.txt"
+          $env:STUB_USERDATA = "$env:RUNNER_TEMP\userdata"
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+          if ($LASTEXITCODE) { "install.ps1 exited $LASTEXITCODE"; exit 1 }
+          $calls = Get-Content $env:STUB_LOG
+          $calls
+          $want = @('path userdata', 'config current_theme GlassFlood color_scheme GlassFlood inject_css 1 replace_colors 1 inject_theme_js 1', 'apply')
+          if (Compare-Object $calls $want) { 'unexpected spicetify calls'; exit 1 }
+          foreach ($f in 'user.css', 'color.ini', 'theme.js') {
+            $copy = "$env:STUB_USERDATA\Themes\GlassFlood\$f"
+            if ((Get-FileHash $copy).Hash -ne (Get-FileHash $f).Hash) { "$f wasn't copied"; exit 1 }
+          }
+
+      - name: -NoApply skips apply
+        run: |
+          $env:STUB_LOG = "$env:RUNNER_TEMP\calls2.txt"
+          $env:STUB_USERDATA = "$env:RUNNER_TEMP\userdata"
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -NoApply
+          if ($LASTEXITCODE) { "install.ps1 exited $LASTEXITCODE"; exit 1 }
+          if ((Get-Content $env:STUB_LOG) -contains 'apply') { 'apply ran despite -NoApply'; exit 1 }
+
+      - name: A failed apply fails the install
+        run: |
+          $env:STUB_LOG = "$env:RUNNER_TEMP\calls3.txt"
+          $env:STUB_USERDATA = "$env:RUNNER_TEMP\userdata"
+          $env:STUB_FAIL = 'apply'
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+          if (-not $LASTEXITCODE) { 'install.ps1 reported success after apply failed'; exit 1 }
+          'failed as it should'
+          exit 0
+
+      - name: Missing Spicetify is explained
+        run: |
+          Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA 'spicetify')
+          $out = powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 2>&1 | Out-String
+          if (-not $LASTEXITCODE -or $out -notmatch "Spicetify isn't installed") { $out; 'missing Spicetify not reported'; exit 1 }
+          'reported as it should'
+          exit 0
