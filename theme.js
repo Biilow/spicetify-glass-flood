@@ -1,6 +1,6 @@
 // Glass Flood theme script. Runs only when the song or the page changes; nothing
-// here runs per frame or on a timer once Spotify has started. The one exception
-// is the Animated backdrop, which is off unless chosen in the theme's menu.
+// here runs per frame or on a timer once Spotify has started. The exceptions are
+// the Flow backdrop and the Visualizer, which are off unless chosen in the menu.
 (async function flood() {
   // Installed both locally and through Marketplace: run once.
   if (window.__flood) return;
@@ -17,10 +17,13 @@
     page: ["flood", "top", "off"],
     motion: ["still", "drift", "float", "live"],
     glass: ["clear", "liquid"],
+    beat: ["off", "glow", "ripple", "both"],
   };
   // Sliders: [lowest, highest].
-  const RANGES = { tint: [0, 80], speed: [25, 200], blur: [0, 100], bright: [0, 100] };
-  const DEFAULTS = { page: "flood", motion: "still", glass: "clear", tint: 38, speed: 100, blur: 50, bright: 50 };
+  const RANGES = { tint: [0, 80], speed: [25, 200], blur: [0, 100], bright: [0, 100], punch: [0, 100] };
+  // The look, which the presets set; the visualizer is left as it is by them.
+  const LOOK = { page: "flood", motion: "still", glass: "clear", tint: 38, speed: 100, blur: 50, bright: 50 };
+  const DEFAULTS = { ...LOOK, beat: "off", punch: 50 };
   const STORE = "glass-flood:options";
   const opts = { ...DEFAULTS };
   try {
@@ -51,6 +54,7 @@
       console.warn("[flood] options not saved", err);
     }
     if ("blur" in patch) repaint();
+    if ("beat" in patch) beats.load();
     setBar();
     live.sync();
   }
@@ -84,13 +88,154 @@
     live.setCover(next < 0 ? null : layers[next]);
   }
 
-  // ---- Animated backdrop (opt-in): the same blurred cover, slowly swirled ---
-  // One small WebGL canvas (320x200, stretched by CSS) and one cheap shader.
-  // It draws at most 30 times a second, and only while music plays and the
+  // ---- Visualizer (opt-in): light and ripples on the beat ------------------
+  // Spotify plays audio in its native layer, so the page can't hear it. Instead
+  // each song's beat analysis (fetched once per song, only while the visualizer
+  // is on) says where the beats are and which hits are bass-heavy. Every frame
+  // then works the light out from the playback position: nothing is counted, so
+  // seeking, skipping or a dropped frame can't put it out of sync.
+  const beats = (() => {
+    const ATTACK = 0.03; // the glow rises for 30 ms and peaks on the beat
+    const GLOW = 0.16; // then falls away with this time constant (s)
+    const LIFE = 1.2; // how long a ripple lasts (s)
+    let map = null; // { glow: [{ t, v }], rip: [{ t, v, x, y }] }, times in seconds
+    let loadedFor = null;
+
+    // A value's percentile within the song, 0 to 1.
+    function ranker(values) {
+      const sorted = [...values].sort((a, b) => a - b);
+      return (v) => {
+        let lo = 0;
+        let hi = sorted.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (sorted[mid] < v) lo = mid + 1;
+          else hi = mid;
+        }
+        return lo / Math.max(1, sorted.length - 1);
+      };
+    }
+    // The same song always ripples in the same places.
+    const spot = (i) => {
+      const x = Math.sin(i * 12.9898) * 43758.5453;
+      return x - Math.floor(x);
+    };
+
+    function build(analysis) {
+      const segs = analysis.segments || [];
+      const list = analysis.beats || [];
+      if (!segs.length || !list.length) return null;
+      const loud = ranker(segs.map((s) => s.loudness_max));
+      const dark = ranker(segs.map((s) => -s.timbre[1])); // timbre[1] is brightness: low means bass-heavy
+      const sharp = ranker(segs.map((s) => s.timbre[3])); // timbre[3] is attack
+      const bars = (analysis.bars || []).map((b) => b.start);
+      const glow = [];
+      const hits = [];
+      let si = 0;
+      let bi = 0;
+      let inBar = 0;
+      let lastGlow = -1;
+      for (const b of list) {
+        while (si < segs.length - 1 && segs[si + 1].start <= b.start + 0.03) si++; // the segment sounding on the beat
+        const s = segs[si];
+        while (bi < bars.length && bars[bi] < b.start - 0.06) bi++;
+        if (bi < bars.length && Math.abs(bars[bi] - b.start) <= 0.06) inBar = 0;
+        else inBar++;
+        const t = s.start >= b.start - 0.12 ? s.start + Math.min(s.loudness_max_time, 0.08) : b.start;
+        const level = loud(s.loudness_max);
+        // Downbeats strongest, beat 3 next, 2 and 4 softest; quiet passages barely glow.
+        const accent = [1, 0.55, 0.8, 0.55][inBar % 4];
+        if (t - lastGlow >= 0.34) {
+          glow.push({ t, v: Math.pow(level, 1.6) * accent * (0.6 + 0.4 * b.confidence) });
+          lastGlow = t; // at most 3 flashes a second
+        }
+        hits.push({ t, score: level * (0.55 * dark(-s.timbre[1]) + 0.45 * sharp(s.timbre[3])) * (inBar % 2 ? 0.85 : 1) });
+      }
+      // The bass hits: the top third of beats by loudness, darkness and attack.
+      const scores = hits.map((h) => h.score).sort((a, b) => a - b);
+      const cut = scores[Math.floor(scores.length * 0.66)];
+      const top = scores[scores.length - 1] - cut || 1;
+      const rip = [];
+      let lastRip = -1;
+      hits.forEach((h, i) => {
+        if (h.score < cut || h.t - lastRip < 0.3) return;
+        const v = 0.55 + (0.45 * (h.score - cut)) / top;
+        // The hardest hits land in the middle, the rest anywhere near it.
+        const centre = v > 0.9;
+        rip.push({ t: h.t, v, x: centre ? 0.5 : 0.5 + (spot(i) - 0.5) * 0.55, y: centre ? 0.5 : 0.5 + (spot(i + 31) - 0.5) * 0.45 });
+        lastRip = h.t;
+      });
+      return { glow, rip };
+    }
+
+    async function load() {
+      const uri = Spicetify.Player.data?.item?.uri;
+      if (opts.beat === "off" || !uri) {
+        map = loadedFor = null;
+        return;
+      }
+      if (uri === loadedFor) return;
+      loadedFor = uri;
+      map = null;
+      if (!uri.startsWith("spotify:track:")) return; // podcasts and local files have no analysis
+      try {
+        const analysis = await Spicetify.getAudioData(uri);
+        if (loadedFor !== uri) return; // skipped ahead meanwhile
+        map = build(analysis);
+      } catch (err) {
+        console.warn("[flood] no beat analysis for this song", err);
+      }
+      live.wake();
+    }
+
+    // Index of the last event at or before pos.
+    function last(list, pos) {
+      let lo = 0;
+      let hi = list.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (list[mid].t <= pos) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo - 1;
+    }
+    // Fills out = { flash, kick, rip: Float32Array(16) } for this moment of the song.
+    function at(pos, out) {
+      out.flash = out.kick = 0;
+      out.rip.fill(0);
+      if (!map) return out;
+      const gain = opts.punch / 50;
+      if (opts.beat !== "ripple") {
+        for (let i = last(map.glow, pos + ATTACK), n = 0; i >= 0 && n < 3; i--, n++) {
+          const e = map.glow[i];
+          const dt = pos - e.t;
+          const env = dt < 0 ? 1 + dt / ATTACK : Math.exp(-dt / GLOW);
+          out.flash = Math.max(out.flash, e.v * env * gain);
+        }
+      }
+      if (opts.beat !== "glow") {
+        for (let i = last(map.rip, pos), n = 0; i >= 0 && n < 4; i--) {
+          const e = map.rip[i];
+          const age = pos - e.t;
+          if (age >= LIFE) break;
+          out.rip.set([e.x, e.y, age, e.v * gain], n * 4);
+          out.kick = Math.max(out.kick, e.v * gain * Math.exp(-age / 0.12));
+          n++;
+        }
+      }
+      return out;
+    }
+    const has = () => !!map;
+    return { load, at, has };
+  })();
+
+  // ---- WebGL backdrop: Flow, and the visualizer's light ---------------------
+  // One small WebGL canvas (320x200, stretched by CSS) and one cheap shader,
+  // used when the backdrop is Flow or the visualizer is on. Flow draws at most
+  // 30 times a second, the visualizer 60, and only while music plays and the
   // window is visible; paused, hidden or reduced-motion it holds a still frame.
   const live = (() => {
     const FADE = 900;
-    const FRAME = 1000 / 30;
     const calm = matchMedia("(prefers-reduced-motion: reduce)");
     let canvas = null;
     let gl = null;
@@ -100,12 +245,16 @@
     let clock = 0;
     let lastDraw = 0;
     let raf = 0;
+    const fx = { flash: 0, kick: 0, rip: new Float32Array(16) };
 
     const VERT = "attribute vec2 p; varying vec2 uv; void main(){ uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }";
-    // The cover is pushed around by two layers of slow noise, the second fed
-    // by the first, which is what makes it flow like liquid instead of sliding.
+    // Flow: the cover is pushed around by two layers of slow noise, the second
+    // fed by the first, which is what makes it flow like liquid instead of
+    // sliding. Visualizer: ripples bend the picture outward as they spread,
+    // like drops on water, and the glow lifts the cover's own colours.
     const FRAG = `precision highp float;
       uniform sampler2D a; uniform sampler2D b; uniform float blend; uniform float t;
+      uniform float flow; uniform float flash; uniform float kick; uniform float aspect; uniform vec4 rip[4];
       varying vec2 uv;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) {
@@ -115,15 +264,38 @@
                    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y) * 2.0 - 1.0;
       }
       void main() {
-        float s = t * 0.09;
-        vec2 big = vec2(noise(uv * 1.4 + vec2(s, s * 0.7)), noise(uv * 1.4 + vec2(-s * 0.8, s * 0.5) + 50.0));
-        vec2 fine = vec2(noise(uv * 3.1 + big * 1.5 + vec2(s * 1.2, -s) + 100.0),
-                         noise(uv * 3.1 + big * 1.5 + vec2(-s, s * 1.1) + 17.0));
-        // Strongest in the middle, calmer at the edges so they never tear.
-        float hold = 0.35 + 0.65 * (1.0 - smoothstep(0.0, 0.75, length(uv - 0.5)));
-        vec2 q = clamp(uv + (big * 0.65 + fine * 0.35) * 0.42 * hold, 0.0, 1.0);
+        vec2 q = uv;
+        if (flow > 0.5) {
+          float s = t * 0.09;
+          vec2 big = vec2(noise(uv * 1.4 + vec2(s, s * 0.7)), noise(uv * 1.4 + vec2(-s * 0.8, s * 0.5) + 50.0));
+          vec2 fine = vec2(noise(uv * 3.1 + big * 1.5 + vec2(s * 1.2, -s) + 100.0),
+                           noise(uv * 3.1 + big * 1.5 + vec2(-s, s * 1.1) + 17.0));
+          // Strongest in the middle, calmer at the edges so they never tear.
+          float hold = 0.35 + 0.65 * (1.0 - smoothstep(0.0, 0.75, length(uv - 0.5)));
+          q = uv + (big * 0.65 + fine * 0.35) * 0.42 * hold;
+        }
+        // A bass hit pulls the whole picture in a touch.
+        q = 0.5 + (q - 0.5) * (1.0 - 0.03 * kick);
+        float light = 0.0;
+        for (int i = 0; i < 4; i++) {
+          vec4 r = rip[i]; // x, y, age in seconds, strength
+          if (r.w <= 0.0) continue;
+          vec2 d = (uv - r.xy) * vec2(aspect, 1.0);
+          float dist = length(d);
+          float life = 1.0 - r.z / 1.2;
+          float fade = r.w * life * life;
+          float x = (dist - r.z * 0.75) / 0.075; // the ring spreads 0.75 screen-heights a second
+          float band = exp(-x * x);
+          q += d / max(dist, 0.0001) / vec2(aspect, 1.0) * sin(x * 2.4) * band * fade * 0.04;
+          light += band * fade * 0.45;
+        }
+        q = clamp(q, 0.0, 1.0);
         vec3 c = mix(texture2D(a, q), texture2D(b, q), blend).rgb;
         c = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1.25);
+        // The glow: strongest in the middle of the window, in the cover's colours.
+        float middle = 1.0 - smoothstep(0.0, 1.0, length((uv - vec2(0.5, 0.55)) * vec2(aspect * 0.6, 1.0)));
+        light = min(1.6, light + flash * (0.35 + 0.65 * middle));
+        c += light * (c * 1.1 + 0.08);
         gl_FragColor = vec4(c, 1.0);
       }`;
 
@@ -163,7 +335,8 @@
       texture(1);
       gl.uniform1i(gl.getUniformLocation(program, "a"), 0);
       gl.uniform1i(gl.getUniformLocation(program, "b"), 1);
-      uni = { blend: gl.getUniformLocation(program, "blend"), t: gl.getUniformLocation(program, "t") };
+      uni = {};
+      for (const name of ["blend", "t", "flow", "flash", "kick", "aspect", "rip"]) uni[name] = gl.getUniformLocation(program, name);
       upload(0, source);
       upload(1, source);
       blend = 1;
@@ -171,29 +344,42 @@
     function draw() {
       gl.uniform1f(uni.blend, 0.5 - 0.5 * Math.cos(blend * Math.PI));
       gl.uniform1f(uni.t, clock);
+      gl.uniform1f(uni.flow, opts.motion === "live" ? 1 : 0);
+      gl.uniform1f(uni.flash, fx.flash);
+      gl.uniform1f(uni.kick, fx.kick);
+      gl.uniform1f(uni.aspect, innerWidth / Math.max(1, innerHeight));
+      gl.uniform4fv(uni.rip, fx.rip);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
+    const used = () => opts.motion === "live" || opts.beat !== "off";
     // Player.data is empty for a moment at launch, and isPlaying() throws then.
-    const moving = () => Spicetify.Player.data?.isPaused === false && !calm.matches;
+    const playing = () => Spicetify.Player.data?.isPaused === false && !calm.matches;
+    const swirling = () => opts.motion === "live" && playing();
+    const pulsing = () => opts.beat !== "off" && playing() && beats.has();
     function frame(now) {
       raf = 0;
-      if (!gl || opts.motion !== "live") return;
+      if (!gl || !used()) return;
       const dt = now - lastDraw;
-      if (dt >= FRAME - 2) {
+      if (dt >= (pulsing() ? 1000 / 60 : 1000 / 30) - 2) {
         const step = Math.min(dt, 100);
         lastDraw = now;
-        if (moving()) clock += (step / 1000) * (opts.speed / 100);
+        if (swirling()) clock += (step / 1000) * (opts.speed / 100);
         if (blend < 1) blend = Math.min(1, blend + step / FADE);
+        // Cleared as soon as it stops pulsing, so a pause never freezes a flash.
+        beats.at(pulsing() ? Spicetify.Player.getProgress() / 1000 : -1, fx);
         draw();
       }
       wake();
     }
     // Keeps the loop alive only while there is something to animate.
     function wake() {
-      if (!raf && gl && opts.motion === "live" && (blend < 1 || moving())) raf = requestAnimationFrame(frame);
+      if (!raf && gl && used() && (blend < 1 || swirling() || pulsing() || fx.flash || fx.kick || fx.rip[3])) {
+        raf = requestAnimationFrame(frame);
+      }
     }
     function sync() {
-      if (opts.motion !== "live") return;
+      root.toggleAttribute("data-flood-gl", used());
+      if (!used()) return;
       if (!canvas) {
         canvas = document.createElement("canvas");
         canvas.id = "flood-gl";
@@ -211,9 +397,9 @@
         try {
           build();
         } catch (err) {
-          console.warn("[flood] animated backdrop unavailable", err);
+          console.warn("[flood] WebGL backdrop unavailable", err);
           canvas = gl = null;
-          return update({ motion: "still" });
+          return update({ motion: opts.motion === "live" ? "still" : opts.motion, beat: "off" });
         }
         bg.appendChild(canvas);
       }
@@ -237,7 +423,7 @@
     function refresh() {
       if (!gl) return;
       upload(1, source);
-      if (opts.motion === "live") draw();
+      if (used()) draw();
     }
     calm.addEventListener("change", wake);
     return { sync, setCover, refresh, wake };
@@ -314,6 +500,7 @@
 
   async function onSong() {
     const item = Spicetify.Player.data?.item;
+    beats.load();
     const meta = item?.metadata || {};
     const cover = meta.image_url;
     paintCover(meta.image_small_url || cover);
@@ -413,7 +600,7 @@
       return node;
     };
     const PRESETS = [
-      ["Classic", DEFAULTS],
+      ["Classic", LOOK],
       ["Cinematic", { page: "top", motion: "live", glass: "liquid", tint: 28, speed: 80, blur: 45, bright: 60 }],
       ["Calm", { page: "off", motion: "drift", glass: "clear", tint: 46, speed: 60, blur: 70, bright: 42 }],
       ["Glassy", { page: "off", motion: "float", glass: "liquid", tint: 16, speed: 100, blur: 50, bright: 58 }],
@@ -422,12 +609,14 @@
       ["page", "Page colour", [["flood", "Flood"], ["top", "Top fade"], ["off", "Off"]]],
       ["motion", "Backdrop", [["still", "Still"], ["drift", "Drift"], ["float", "Float"], ["live", "Flow"]]],
       ["glass", "Glass", [["clear", "Clear"], ["liquid", "Liquid"]]],
+      ["beat", "Visualizer", [["off", "Off"], ["glow", "Glow"], ["ripple", "Ripple"], ["both", "Both"]]],
     ];
     const SLIDERS = [
       ["tint", "Tint", (v) => v + "%"],
       ["speed", "Speed", (v) => (v / 100).toFixed(1) + "\u00d7"],
       ["blur", "Blur", String],
       ["bright", "Brightness", String],
+      ["punch", "Punch", String],
     ];
     const menu = el("div", { id: "flood-menu", hidden: true });
     menu.setAttribute("role", "dialog");

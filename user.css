@@ -10,7 +10,8 @@
    - Nothing animates except two opacity cross-fades and one colour fade, and
      only when the song or page changes. The Top fade page colour fades with
      scrolling through a scroll timeline, which the compositor runs without
-     script. The Animated backdrop is opt-in and drawn by theme.js.
+     script. The Flow backdrop and the Visualizer are opt-in and drawn by
+     theme.js in one small WebGL canvas.
    - Selectors use ids, data-testid and Spotify's readable class names only.
      The hashed class names change with every Spotify update. */
 
@@ -53,18 +54,20 @@ html:root {
 #flood-bg canvas.flood-show {
   opacity: 1;
 }
-/* Animated backdrop: one small WebGL canvas stretched over the still ones. */
+/* Flow and the Visualizer: one small WebGL canvas stretched over the still
+   ones, which it replaces while it is in use. */
 #flood-bg #flood-gl {
   transition: none;
   will-change: auto;
   display: none;
 }
-html[data-flood-motion="live"] #flood-bg #flood-gl {
+html[data-flood-gl] #flood-bg #flood-gl {
   display: block;
   opacity: 1;
 }
-html[data-flood-motion="live"] #flood-bg canvas:not(#flood-gl) {
+html[data-flood-gl] #flood-bg canvas:not(#flood-gl) {
   visibility: hidden;
+  animation: none;
 }
 #flood-bg::after {
   content: "";
@@ -74,22 +77,22 @@ html[data-flood-motion="live"] #flood-bg canvas:not(#flood-gl) {
   opacity: var(--flood-dim);
 }
 
-/* Drift and Float: the still backdrop sways slowly. Only the finished layer
-   moves, on the compositor, so nothing is redrawn. It runs while music plays
-   and holds its pose when paused. */
-html:is([data-flood-motion="drift"], [data-flood-motion="float"]) #flood-bg canvas:not(#flood-gl) {
+/* Drift and Float: the backdrop sways slowly (the WebGL one too, when the
+   Visualizer is on). Only the finished layer moves, on the compositor, so
+   nothing is redrawn. It runs while music plays and holds its pose when paused. */
+html:is([data-flood-motion="drift"], [data-flood-motion="float"]) #flood-bg canvas {
   inset: -10%;
   width: 120%;
   height: 120%;
   will-change: opacity, transform;
   animation: flood-drift calc(22s / var(--flood-speed)) ease-in-out infinite alternate paused;
 }
-html[data-flood-motion="float"] #flood-bg canvas:not(#flood-gl) {
+html[data-flood-motion="float"] #flood-bg canvas {
   animation-name: flood-float;
   animation-duration: calc(34s / var(--flood-speed));
   animation-direction: normal;
 }
-html[data-flood-playing] #flood-bg canvas:not(#flood-gl) {
+html[data-flood-playing] #flood-bg canvas {
   animation-play-state: running;
 }
 @keyframes flood-drift {
@@ -113,7 +116,7 @@ html[data-flood-playing] #flood-bg canvas:not(#flood-gl) {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  #flood-bg canvas:not(#flood-gl) {
+  #flood-bg canvas {
     animation: none !important;
   }
 }

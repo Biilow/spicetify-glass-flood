@@ -15,6 +15,7 @@ The options menu in use, then a song change. Click it for the full-quality video
 - Playlist, album, artist and Liked Songs pages fill with their own colour from top to bottom, fading into the song backdrop.
 - Play buttons and highlights take the cover's accent colour.
 - Right-click menus are frosted glass.
+- An optional visualizer lights the backdrop on the beat and sends liquid ripples through it on bass hits.
 
 ## It stays smooth
 
@@ -30,11 +31,18 @@ On a 317-song playlist at 120 Hz, scroll frame times and hover response measured
 
 The droplet button in the top bar opens a small menu. Choices are remembered.
 
-- **Presets**: Classic, Cinematic, Calm and Glassy set everything below in one click.
+- **Presets**: Classic, Cinematic, Calm and Glassy set the look in one click (they leave the visualizer as it is).
 - **Page colour**: Flood (the page colour runs top to bottom), Top fade (only behind the header, fading out as you scroll) or Off (plain glass over the song backdrop).
 - **Backdrop**: Still, Drift (a slow sway), Float (a slow loop) or Flow, which moves the blurred cover like liquid. Flow draws a tiny canvas at most 30 times a second. All motion stops while music is paused or the window is hidden.
 - **Glass**: Clear, or Liquid, which adds a polished rim and a light reflection.
+- **Visualizer**: Off, Glow (a soft light from the middle of the screen on every beat, strongest on downbeats), Ripple (a liquid ripple through the backdrop on bass hits) or Both. **Punch** sets how strong they are.
 - **Tint**, **Speed**, **Blur**, **Brightness**: how dark the glass is, how fast the backdrop moves, and how soft and bright the cover behind everything is.
+
+### How the visualizer hears the music
+
+Spotify plays audio outside the page, so no theme can listen to it directly. Glass Flood loads Spotify's own beat analysis for each song (once per song, only while the visualizer is on) and draws the light from the playback position, so it stays in sync through seeks and skips. Bass hits are the loud, dark, sharp beats in that analysis. Podcasts and local files have no analysis, so they play without effects.
+
+It uses the same small canvas as Flow, at up to 60 frames a second and only while music plays; scroll and frame times measured the same with it on. Flashes are capped at three a second, and the visualizer stays off when the system asks for reduced motion.
 
 Playlist, album, artist, show and library pages also lose the strip that slides over the header while scrolling, for a cleaner top.
 
