@@ -20,10 +20,10 @@
     beat: ["off", "glow", "ripple", "both"],
   };
   // Sliders: [lowest, highest].
-  const RANGES = { tint: [0, 80], speed: [25, 200], blur: [0, 100], bright: [0, 100], punch: [0, 100] };
+  const RANGES = { tint: [0, 80], speed: [25, 200], blur: [0, 100], bright: [0, 100], punch: [0, 100], sync: [-300, 300] };
   // The look, which the presets set; the visualizer is left as it is by them.
   const LOOK = { page: "flood", motion: "still", glass: "clear", tint: 38, speed: 100, blur: 50, bright: 50 };
-  const DEFAULTS = { ...LOOK, beat: "off", punch: 50 };
+  const DEFAULTS = { ...LOOK, beat: "off", punch: 50, sync: 0 };
   const STORE = "glass-flood:options";
   const opts = { ...DEFAULTS };
   try {
@@ -91,7 +91,7 @@
   // ---- Visualizer (opt-in): light and ripples on the beat ------------------
   // Spotify plays audio in its native layer, so the page can't hear it. Instead
   // each song's beat analysis (fetched once per song, only while the visualizer
-  // is on) says where the beats are and which hits are bass-heavy. Every frame
+  // is on) lists every hit in it and which ones are bass-heavy. Every frame
   // then works the light out from the playback position: nothing is counted, so
   // seeking, skipping or a dropped frame can't put it out of sync.
   const beats = (() => {
@@ -121,49 +121,39 @@
       return x - Math.floor(x);
     };
 
+    // Works from the song's actual hits (the analysis calls them segments), not
+    // its beat grid: the grid is a guess that can sit 50 ms or more off the
+    // sound, and syncopated hits aren't on it at all.
     function build(analysis) {
-      const segs = analysis.segments || [];
-      const list = analysis.beats || [];
-      if (!segs.length || !list.length) return null;
+      const segs = (analysis.segments || []).filter((s) => s.confidence > 0.15);
+      if (segs.length < 8) return null;
       const loud = ranker(segs.map((s) => s.loudness_max));
       const dark = ranker(segs.map((s) => -s.timbre[1])); // timbre[1] is brightness: low means bass-heavy
-      const sharp = ranker(segs.map((s) => s.timbre[3])); // timbre[3] is attack
-      const bars = (analysis.bars || []).map((b) => b.start);
-      const glow = [];
-      const hits = [];
-      let si = 0;
-      let bi = 0;
-      let inBar = 0;
-      let lastGlow = -1;
-      for (const b of list) {
-        while (si < segs.length - 1 && segs[si + 1].start <= b.start + 0.03) si++; // the segment sounding on the beat
-        const s = segs[si];
-        while (bi < bars.length && bars[bi] < b.start - 0.06) bi++;
-        if (bi < bars.length && Math.abs(bars[bi] - b.start) <= 0.06) inBar = 0;
-        else inBar++;
-        const t = s.start >= b.start - 0.12 ? s.start + Math.min(s.loudness_max_time, 0.08) : b.start;
-        const level = loud(s.loudness_max);
-        // Downbeats strongest, beat 3 next, 2 and 4 softest; quiet passages barely glow.
-        const accent = [1, 0.55, 0.8, 0.55][inBar % 4];
-        if (t - lastGlow >= 0.34) {
-          glow.push({ t, v: Math.pow(level, 1.6) * accent * (0.6 + 0.4 * b.confidence) });
-          lastGlow = t; // at most 3 flashes a second
-        }
-        hits.push({ t, score: level * (0.55 * dark(-s.timbre[1]) + 0.45 * sharp(s.timbre[3])) * (inBar % 2 ? 0.85 : 1) });
-      }
-      // The bass hits: the top third of beats by loudness, darkness and attack.
+      // How hard each hit lands: how sure the analysis is, how fast it rises, how loud it gets.
+      const hits = segs.map((s) => ({
+        t: s.start + Math.min(s.loudness_max_time, 0.05),
+        score: s.confidence * Math.min(1, Math.max(0, s.loudness_max - s.loudness_start) / 15) * (0.4 + 0.6 * loud(s.loudness_max)),
+        bass: dark(-s.timbre[1]) >= 0.5,
+      }));
       const scores = hits.map((h) => h.score).sort((a, b) => a - b);
-      const cut = scores[Math.floor(scores.length * 0.66)];
-      const top = scores[scores.length - 1] - cut || 1;
+      const pct = (p) => scores[Math.floor((scores.length - 1) * p)];
+      const big = pct(0.6); // the main hits
+      const small = pct(0.4); // anything below this is too faint to show
+      const top = scores[scores.length - 1];
+      const glow = [];
       const rip = [];
+      let lastGlow = -1;
       let lastRip = -1;
       hits.forEach((h, i) => {
-        if (h.score < cut || h.t - lastRip < 0.3) return;
-        const v = 0.55 + (0.45 * (h.score - cut)) / top;
-        // The hardest hits land in the middle, the rest anywhere near it.
-        const centre = v > 0.9;
-        rip.push({ t: h.t, v, x: centre ? 0.5 : 0.5 + (spot(i) - 0.5) * 0.55, y: centre ? 0.5 : 0.5 + (spot(i + 31) - 0.5) * 0.45 });
-        lastRip = h.t;
+        if (h.score >= big && h.bass && h.t - lastGlow >= 0.34) {
+          // Bass and kicks: the main flash. At most 3 a second.
+          glow.push({ t: h.t, v: 0.55 + (0.45 * (h.score - big)) / (top - big || 1) });
+          lastGlow = h.t;
+        } else if (h.score >= small && h.t - lastRip >= 0.18) {
+          // Snares, hats and weaker hits: a ripple, sized by how hard they land.
+          rip.push({ t: h.t, v: 0.3 + (0.5 * (h.score - small)) / (top - small || 1), x: 0.5 + (spot(i) - 0.5) * 0.7, y: 0.5 + (spot(i + 31) - 0.5) * 0.55 });
+          lastRip = h.t;
+        }
       });
       return { glow, rip };
     }
@@ -211,6 +201,7 @@
           const dt = pos - e.t;
           const env = dt < 0 ? 1 + dt / ATTACK : Math.exp(-dt / GLOW);
           out.flash = Math.max(out.flash, e.v * env * gain);
+          if (dt >= 0) out.kick = Math.max(out.kick, e.v * gain * Math.exp(-dt / 0.12));
         }
       }
       if (opts.beat !== "glow") {
@@ -219,7 +210,6 @@
           const age = pos - e.t;
           if (age >= LIFE) break;
           out.rip.set([e.x, e.y, age, e.v * gain], n * 4);
-          out.kick = Math.max(out.kick, e.v * gain * Math.exp(-age / 0.12));
           n++;
         }
       }
@@ -366,7 +356,8 @@
         if (swirling()) clock += (step / 1000) * (opts.speed / 100);
         if (blend < 1) blend = Math.min(1, blend + step / FADE);
         // Cleared as soon as it stops pulsing, so a pause never freezes a flash.
-        beats.at(pulsing() ? Spicetify.Player.getProgress() / 1000 : -1, fx);
+        // Sync shifts the light later (+) or earlier (-), for speakers that lag.
+        beats.at(pulsing() ? (Spicetify.Player.getProgress() - opts.sync) / 1000 : -1, fx);
         draw();
       }
       wake();
@@ -617,6 +608,7 @@
       ["blur", "Blur", String],
       ["bright", "Brightness", String],
       ["punch", "Punch", String],
+      ["sync", "Sync", (v) => (v > 0 ? "+" : "") + v + " ms"],
     ];
     const menu = el("div", { id: "flood-menu", hidden: true });
     menu.setAttribute("role", "dialog");

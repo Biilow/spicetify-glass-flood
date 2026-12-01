@@ -15,7 +15,7 @@ The options menu in use, then a song change. Click it for the full-quality video
 - Playlist, album, artist and Liked Songs pages fill with their own colour from top to bottom, fading into the song backdrop.
 - Play buttons and highlights take the cover's accent colour.
 - Right-click menus are frosted glass.
-- An optional visualizer lights the backdrop on the beat and sends liquid ripples through it on bass hits.
+- An optional visualizer flashes the backdrop on bass hits and sends liquid ripples through it on snares and smaller hits.
 
 ## It stays smooth
 
@@ -35,12 +35,12 @@ The droplet button in the top bar opens a small menu. Choices are remembered.
 - **Page colour**: Flood (the page colour runs top to bottom), Top fade (only behind the header, fading out as you scroll) or Off (plain glass over the song backdrop).
 - **Backdrop**: Still, Drift (a slow sway), Float (a slow loop) or Flow, which moves the blurred cover like liquid. Flow draws a tiny canvas at most 30 times a second. All motion stops while music is paused or the window is hidden.
 - **Glass**: Clear, or Liquid, which adds a polished rim and a light reflection.
-- **Visualizer**: Off, Glow (a soft light from the middle of the screen on every beat, strongest on downbeats), Ripple (a liquid ripple through the backdrop on bass hits) or Both. **Punch** sets how strong they are.
+- **Visualizer**: Off, Glow (a flash of light from the middle of the screen on bass hits and kicks), Ripple (a liquid ripple through the backdrop on snares, hats and smaller hits) or Both. **Punch** sets how strong they are. **Sync** shifts them later or earlier if your speakers or headphones lag (Bluetooth usually needs +100 to +250 ms).
 - **Tint**, **Speed**, **Blur**, **Brightness**: how dark the glass is, how fast the backdrop moves, and how soft and bright the cover behind everything is.
 
 ### How the visualizer hears the music
 
-Spotify plays audio outside the page, so no theme can listen to it directly. Glass Flood loads Spotify's own beat analysis for each song (once per song, only while the visualizer is on) and draws the light from the playback position, so it stays in sync through seeks and skips. Bass hits are the loud, dark, sharp beats in that analysis. Podcasts and local files have no analysis, so they play without effects.
+Spotify plays audio outside the page, so no theme can listen to it directly. Glass Flood loads Spotify's own analysis of each song (once per song, only while the visualizer is on), which lists every hit with its exact time, how sharply it lands and how bright it sounds. Dark, heavy hits are bass; the rest are ripples. The light is drawn from the playback position, so it stays in sync through seeks and skips. Podcasts and local files have no analysis, so they play without effects.
 
 It uses the same small canvas as Flow, at up to 60 frames a second and only while music plays; scroll and frame times measured the same with it on. Flashes are capped at three a second, and the visualizer stays off when the system asks for reduced motion.
 
