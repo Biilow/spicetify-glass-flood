@@ -166,6 +166,7 @@
       }
       if (uri === loadedFor) return;
       loadedFor = uri;
+      hear();
       map = null;
       if (!uri.startsWith("spotify:track:")) return; // podcasts and local files have no analysis
       try {
@@ -216,7 +217,24 @@
       return out;
     }
     const has = () => !!map;
-    return { load, at, has };
+    // How long sound takes to leave the speakers after Spotify plays it (s). Wired
+    // is a few ms; Bluetooth headphones are 150 ms or more, and Spotify's clock
+    // doesn't count it, so the light would land early. A silent audio context
+    // reports the figure; it's opened just long enough to read it.
+    let lag = 0;
+    async function hear() {
+      try {
+        const ctx = new AudioContext();
+        await new Promise((r) => setTimeout(r, 400));
+        lag = ctx.outputLatency || 0;
+        await ctx.close();
+      } catch (err) {
+        console.warn("[flood] couldn't read the speaker delay", err);
+      }
+    }
+    navigator.mediaDevices?.addEventListener("devicechange", () => opts.beat !== "off" && hear());
+
+    return { load, at, has, lag: () => lag };
   })();
 
   // ---- WebGL backdrop: Flow, and the visualizer's light ---------------------
@@ -356,8 +374,8 @@
         if (swirling()) clock += (step / 1000) * (opts.speed / 100);
         if (blend < 1) blend = Math.min(1, blend + step / FADE);
         // Cleared as soon as it stops pulsing, so a pause never freezes a flash.
-        // Sync shifts the light later (+) or earlier (-), for speakers that lag.
-        beats.at(pulsing() ? (Spicetify.Player.getProgress() - opts.sync) / 1000 : -1, fx);
+        // The light waits for the sound to reach the ears. Sync nudges it later (+) or earlier (-).
+        beats.at(pulsing() ? (Spicetify.Player.getProgress() - opts.sync) / 1000 - beats.lag() : -1, fx);
         draw();
       }
       wake();

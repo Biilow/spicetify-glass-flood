@@ -35,7 +35,7 @@ The droplet button in the top bar opens a small menu. Choices are remembered.
 - **Page colour**: Flood (the page colour runs top to bottom), Top fade (only behind the header, fading out as you scroll) or Off (plain glass over the song backdrop).
 - **Backdrop**: Still, Drift (a slow sway), Float (a slow loop) or Flow, which moves the blurred cover like liquid. Flow draws a tiny canvas at most 30 times a second. All motion stops while music is paused or the window is hidden.
 - **Glass**: Clear, or Liquid, which adds a polished rim and a light reflection.
-- **Visualizer**: Off, Glow (a flash of light from the middle of the screen on bass hits and kicks), Ripple (a liquid ripple through the backdrop on snares, hats and smaller hits) or Both. **Punch** sets how strong they are. **Sync** shifts them later or earlier if your speakers or headphones lag (Bluetooth usually needs +100 to +250 ms).
+- **Visualizer**: Off, Glow (a flash of light from the middle of the screen on bass hits and kicks), Ripple (a liquid ripple through the backdrop on snares, hats and smaller hits) or Both. **Punch** sets how strong they are. The delay of Bluetooth headphones is measured and allowed for automatically; **Sync** nudges the effects later or earlier if they still feel off.
 - **Tint**, **Speed**, **Blur**, **Brightness**: how dark the glass is, how fast the backdrop moves, and how soft and bright the cover behind everything is.
 
 ### How the visualizer hears the music
