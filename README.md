@@ -68,7 +68,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 Or download the repo as a ZIP, unzip it, and run the last line inside the folder.
 
-**Keep it after Spotify updates (macOS):** Spotify updates wipe Spicetify, themes included. [Spicetify Updater](https://github.com/Biilow/spicetify-updater) puts it back automatically, checks Spotify still works, and rolls back if it doesn't.
+**Keep it after Spotify updates:** Spotify updates wipe Spicetify, themes included. [Spicetify Updater](https://github.com/Biilow/spicetify-updater) puts it back automatically, checks Spotify still works, and rolls back if it doesn't. It runs on macOS, and on Windows as a [beta](https://github.com/Biilow/spicetify-updater#windows-beta).
 
 ## Compatibility
 
