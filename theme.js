@@ -95,6 +95,9 @@
   // then works the light out from the playback position: nothing is counted, so
   // seeking, skipping or a dropped frame can't put it out of sync.
   const beats = (() => {
+    // Spotify's clock runs this far behind the sound it plays (measured against a
+    // recording of its output, 50 to 80 ms), plus a frame to reach the screen.
+    const LEAD = 0.07;
     const ATTACK = 0.03; // the glow rises for 30 ms and peaks on the beat
     const GLOW = 0.16; // then falls away with this time constant (s)
     const LIFE = 1.2; // how long a ripple lasts (s)
@@ -124,30 +127,46 @@
     // Works from the song's actual hits (the analysis calls them segments), not
     // its beat grid: the grid is a guess that can sit 50 ms or more off the
     // sound, and syncopated hits aren't on it at all.
+    //
+    // The bass rule was fitted against a recording of real playback: a kick or
+    // 808 shows up as a low third timbre value (the analysis's measure of how
+    // much of the sound sits in the bass) that has just dropped from the hit
+    // before, on a loud hit the analysis is sure about. That picks about 5 real
+    // kicks in 6; brightness and loudness alone picked 1 in 3.
+    const BASS = 4.2; // how bass-heavy a hit must score to flash
     function build(analysis) {
-      const segs = (analysis.segments || []).filter((s) => s.confidence > 0.15);
-      if (segs.length < 8) return null;
-      const loud = ranker(segs.map((s) => s.loudness_max));
-      const dark = ranker(segs.map((s) => -s.timbre[1])); // timbre[1] is brightness: low means bass-heavy
-      // How hard each hit lands: how sure the analysis is, how fast it rises, how loud it gets.
-      const hits = segs.map((s) => ({
-        t: s.start + Math.min(s.loudness_max_time, 0.05),
-        score: s.confidence * Math.min(1, Math.max(0, s.loudness_max - s.loudness_start) / 15) * (0.4 + 0.6 * loud(s.loudness_max)),
-        bass: dark(-s.timbre[1]) >= 0.5,
-      }));
+      const all = analysis.segments || [];
+      if (all.length < 8) return null;
+      const spread = (pick) => {
+        const mean = all.reduce((sum, s) => sum + pick(s), 0) / all.length;
+        const sd = Math.sqrt(all.reduce((sum, s) => sum + (pick(s) - mean) ** 2, 0) / all.length) || 1;
+        return (v) => (v - mean) / sd;
+      };
+      const low = spread((s) => s.timbre[2]);
+      const loudness = spread((s) => s.loudness_max);
+      const loud = ranker(all.map((s) => s.loudness_max));
+      const hits = [];
+      all.forEach((s, i) => {
+        if (s.confidence <= 0.15) return;
+        const before = all[i - 1] || s;
+        hits.push({
+          t: s.start,
+          bass: -low(s.timbre[2]) + loudness(s.loudness_max) + (low(before.timbre[2]) - low(s.timbre[2])) + 2 * s.confidence,
+          // How hard it lands: how sure the analysis is, how fast it rises, how loud it gets.
+          score: s.confidence * Math.min(1, Math.max(0, s.loudness_max - s.loudness_start) / 15) * (0.4 + 0.6 * loud(s.loudness_max)),
+        });
+      });
       const scores = hits.map((h) => h.score).sort((a, b) => a - b);
-      const pct = (p) => scores[Math.floor((scores.length - 1) * p)];
-      const big = pct(0.6); // the main hits
-      const small = pct(0.4); // anything below this is too faint to show
+      const small = scores[Math.floor((scores.length - 1) * 0.4)]; // anything below this is too faint to show
       const top = scores[scores.length - 1];
       const glow = [];
       const rip = [];
       let lastGlow = -1;
       let lastRip = -1;
       hits.forEach((h, i) => {
-        if (h.score >= big && h.bass && h.t - lastGlow >= 0.34) {
-          // Bass and kicks: the main flash. At most 3 a second.
-          glow.push({ t: h.t, v: 0.55 + (0.45 * (h.score - big)) / (top - big || 1) });
+        if (h.bass >= BASS && h.t - lastGlow >= 0.3) {
+          // Kicks and 808s: the main flash.
+          glow.push({ t: h.t, v: 0.55 + 0.45 * Math.min(1, (h.bass - BASS) / 2) });
           lastGlow = h.t;
         } else if (h.score >= small && h.t - lastRip >= 0.18) {
           // Snares, hats and weaker hits: a ripple, sized by how hard they land.
@@ -234,7 +253,7 @@
     }
     navigator.mediaDevices?.addEventListener("devicechange", () => opts.beat !== "off" && hear());
 
-    return { load, at, has, lag: () => lag };
+    return { load, at, has, lag: () => lag, LEAD };
   })();
 
   // ---- WebGL backdrop: Flow, and the visualizer's light ---------------------
@@ -375,7 +394,7 @@
         if (blend < 1) blend = Math.min(1, blend + step / FADE);
         // Cleared as soon as it stops pulsing, so a pause never freezes a flash.
         // The light waits for the sound to reach the ears. Sync nudges it later (+) or earlier (-).
-        beats.at(pulsing() ? (Spicetify.Player.getProgress() - opts.sync) / 1000 - beats.lag() : -1, fx);
+        beats.at(pulsing() ? (Spicetify.Player.getProgress() - opts.sync) / 1000 + beats.LEAD - beats.lag() : -1, fx);
         draw();
       }
       wake();
