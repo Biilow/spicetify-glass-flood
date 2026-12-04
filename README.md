@@ -40,7 +40,25 @@ The droplet button in the top bar opens a small menu. Choices are remembered.
 
 ### How the visualizer hears the music
 
-Spotify plays audio outside the page, so no theme can listen to it directly. Glass Flood loads Spotify's own analysis of each song (once per song, only while the visualizer is on), which lists every hit with its exact time, how sharply it lands and how bright it sounds. Dark, heavy hits are bass; the rest are ripples. The light is drawn from the playback position, so it stays in sync through seeks and skips. Podcasts and local files have no analysis, so they play without effects.
+Spotify plays audio outside the page, so no theme can listen to it directly. Glass Flood loads Spotify's own analysis of each song (once per song, only while the visualizer is on), which lists every hit with its exact time, how sharply it lands and how bright it sounds. Bass-heavy hits that have just arrived are bass; the rest are ripples. The light is drawn from the playback position, so it stays in sync through seeks and skips. Podcasts and local files have no analysis, so they play without effects.
+
+The analysis only marks about two kicks in three, so some bass hits get no flash. On a Mac, Glass Flood Live fixes that.
+
+### Glass Flood Live (macOS, optional)
+
+A small background helper that listens to the sound Spotify is playing and tells the theme the instant a bass hit or a smaller hit lands. With it running, every hit flashes, on any song, podcast or local file, and the song analysis isn't used.
+
+```sh
+./live/install.sh
+```
+
+Then restart Spotify, play something with the visualizer on, and allow audio recording when macOS asks. `./live/uninstall.sh` removes it. It needs macOS 14.4 or later and Apple's command line tools (`xcode-select --install`).
+
+What it does and doesn't do:
+
+- It taps Spotify's audio only: never the microphone, never other apps. Nothing is saved or sent anywhere; each 5 ms of sound becomes at most "a hit happened, this strong".
+- It only listens while the theme is connected, which is only while music plays with the visualizer on. macOS shows its audio-recording indicator during that time.
+- Hits go out on a socket bound to your own Mac (`127.0.0.1:47873`), and only Spotify's page is allowed to connect.
 
 It uses the same small canvas as Flow, at up to 60 frames a second and only while music plays; scroll and frame times measured the same with it on. Flashes are capped at three a second, and the visualizer stays off when the system asks for reduced motion.
 

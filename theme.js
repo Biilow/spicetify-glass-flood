@@ -54,7 +54,10 @@
       console.warn("[flood] options not saved", err);
     }
     if ("blur" in patch) repaint();
-    if ("beat" in patch) beats.load();
+    if ("beat" in patch) {
+      beats.load();
+      beats.link();
+    }
     setBar();
     live.sync();
   }
@@ -98,7 +101,10 @@
     const ATTACK = 0.03; // the glow rises for 30 ms and peaks on the beat
     const GLOW = 0.16; // then falls away with this time constant (s)
     const LIFE = 1.2; // how long a ripple lasts (s)
-    let map = null; // { glow: [{ t, v }], rip: [{ t, v, x, y }] }, times in seconds
+    let song = null; // { glow: [{ t, v }], rip: [{ t, v, x, y }] }, times in seconds
+    let heard = null; // the same shape, filled by Glass Flood Live while it's connected; times on the wall clock
+    let socket = null;
+    let absent = false; // Glass Flood Live isn't installed or isn't running
     let loadedFor = null;
 
     // A value's percentile within the song, 0 to 1.
@@ -179,18 +185,18 @@
     async function load() {
       const uri = Spicetify.Player.data?.item?.uri;
       if (opts.beat === "off" || !uri) {
-        map = loadedFor = null;
+        song = loadedFor = null;
         return;
       }
       if (uri === loadedFor) return;
       loadedFor = uri;
       hear();
-      map = null;
+      song = null;
       if (!uri.startsWith("spotify:track:")) return; // podcasts and local files have no analysis
       try {
         const analysis = await Spicetify.getAudioData(uri);
         if (loadedFor !== uri) return; // skipped ahead meanwhile
-        map = build(analysis);
+        song = build(analysis);
       } catch (err) {
         console.warn("[flood] no beat analysis for this song", err);
       }
@@ -212,6 +218,7 @@
     function at(pos, out) {
       out.flash = out.kick = 0;
       out.rip.fill(0);
+      const map = heard || song;
       if (!map) return out;
       const gain = opts.punch / 50;
       if (opts.beat !== "ripple") {
@@ -234,7 +241,41 @@
       }
       return out;
     }
-    const has = () => !!map;
+    const has = () => !!(heard || song);
+
+    // Glass Flood Live (live/ in the theme's repo, macOS) listens to Spotify's
+    // sound and sends each hit as it happens: { k: "b" bass | "h" small hit,
+    // t: wall-clock ms, v: strength 0 to 1 }. While it's connected its hits
+    // replace the song analysis, which only marks about 2 kicks in 3. It only
+    // listens while this socket is open, so the socket is only open while the
+    // visualizer has something to show.
+    let count = 0;
+    function link() {
+      if (!(opts.beat !== "off" && live.playing() && !document.hidden)) return socket?.close();
+      if (socket || absent) return;
+      const ws = (socket = new WebSocket("ws://127.0.0.1:47873"));
+      ws.onopen = () => {
+        heard = { glow: [], rip: [] };
+        live.wake();
+      };
+      ws.onmessage = (event) => {
+        const hit = JSON.parse(event.data);
+        const t = hit.t / 1000 + lag; // it hears the sound before the speakers play it
+        if (hit.k === "b") heard.glow.push({ t, v: 0.55 + 0.45 * hit.v });
+        else heard.rip.push({ t, v: 0.3 + 0.5 * hit.v, x: 0.5 + (spot(count) - 0.5) * 0.7, y: 0.5 + (spot(count + 31) - 0.5) * 0.55 });
+        count++;
+        for (const list of [heard.glow, heard.rip]) if (list.length > 64) list.splice(0, 32);
+        live.wake();
+      };
+      ws.onclose = () => {
+        if (!heard) absent = true; // never connected: don't knock again this session
+        socket = heard = null;
+      };
+    }
+    document.addEventListener("visibilitychange", link);
+    // The song position to draw: the wall clock for live hits, Spotify's clock
+    // (less the speaker delay) for the analysis. Sync nudges either later (+) or earlier (-).
+    const now = () => (heard ? Date.now() / 1000 : Spicetify.Player.getProgress() / 1000 - lag) - opts.sync / 1000;
     // How long sound takes to leave the speakers after Spotify plays it (s). Wired
     // is a few ms; Bluetooth headphones are 150 ms or more, and Spotify's clock
     // doesn't count it, so the light would land early. A silent audio context
@@ -252,7 +293,7 @@
     }
     navigator.mediaDevices?.addEventListener("devicechange", () => opts.beat !== "off" && hear());
 
-    return { load, at, has, lag: () => lag };
+    return { load, at, has, link, now };
   })();
 
   // ---- WebGL backdrop: Flow, and the visualizer's light ---------------------
@@ -392,8 +433,7 @@
         if (swirling()) clock += (step / 1000) * (opts.speed / 100);
         if (blend < 1) blend = Math.min(1, blend + step / FADE);
         // Cleared as soon as it stops pulsing, so a pause never freezes a flash.
-        // The light waits for the sound to reach the ears. Sync nudges it later (+) or earlier (-).
-        beats.at(pulsing() ? (Spicetify.Player.getProgress() - opts.sync) / 1000 - beats.lag() : -1, fx);
+        beats.at(pulsing() ? beats.now() : -1, fx);
         draw();
       }
       wake();
@@ -453,7 +493,7 @@
       if (used()) draw();
     }
     calm.addEventListener("change", wake);
-    return { sync, setCover, refresh, wake };
+    return { sync, setCover, refresh, wake, playing };
   })();
 
   let current = null; // the cover image now on screen
@@ -605,6 +645,7 @@
   // Backdrop motion only runs while music plays.
   function onPlayPause() {
     root.toggleAttribute("data-flood-playing", Spicetify.Player.data?.isPaused === false);
+    beats.link();
     live.wake();
   }
 
