@@ -93,8 +93,8 @@ struct Detector {
   let hop: Int
   var filled = 0, lastBass = -1.0
   init(rate: Double) {
-    bass = Band(first: Biquad(lowpass: true, cutoff: 110, rate: rate), second: Biquad(lowpass: true, cutoff: 110, rate: rate), jump: 8, near: 14, rest: 0.14, quiet: -42)
-    top = Band(first: Biquad(lowpass: false, cutoff: 5000, rate: rate), second: Biquad(lowpass: false, cutoff: 5000, rate: rate), jump: 9, near: 18, rest: 0.11, quiet: -60)
+    bass = Band(first: Biquad(lowpass: true, cutoff: 110, rate: rate), second: Biquad(lowpass: true, cutoff: 110, rate: rate), jump: 10, near: 9, rest: 0.2, quiet: -42)
+    top = Band(first: Biquad(lowpass: false, cutoff: 5000, rate: rate), second: Biquad(lowpass: false, cutoff: 5000, rate: rate), jump: 12, near: 10, rest: 0.3, quiet: -60)
     hop = Int(rate / 200)
   }
   // `time` is the wall-clock time of this sample; emits ("b" or "h", time, strength).
@@ -115,7 +115,7 @@ final class Capture {
   private var tap = AudioObjectID(kAudioObjectUnknown), device = AudioObjectID(kAudioObjectUnknown)
   private var proc: AudioDeviceIOProcID?
   private let audio = DispatchQueue(label: "flood.live.audio")
-  var running: Bool { proc != nil }
+  private var running: Bool { proc != nil }
   let emit: (String, Double, Double) -> Void
   init(emit: @escaping (String, Double, Double) -> Void) { self.emit = emit }
 
@@ -181,14 +181,21 @@ let capture = Capture { kind, time, strength in
     for client in clients.values { client.send(content: message, contentContext: context, completion: .idempotent) }
   }
 }
-// Listen only while someone is there to tell.
-func match() { clients.isEmpty ? capture.stop() : capture.start() }
+// Listen only while someone is there to tell. Starting can wait on macOS asking
+// for permission, so it has its own queue and never holds up a connection.
+let tapping = DispatchQueue(label: "flood.live.tap")
+func match(afresh: Bool = false) {
+  let wanted = !clients.isEmpty
+  tapping.async {
+    if afresh || !wanted { capture.stop() }
+    if wanted { capture.start() }
+  }
+}
 // Spotify quitting or relaunching, or the speakers changing, means tapping afresh.
 for selector in [kAudioHardwarePropertyProcessObjectList, kAudioHardwarePropertyDefaultSystemOutputDevice] {
   var a = address(selector)
   AudioObjectAddPropertyListenerBlock(system, &a, work) { _, _ in
-    if selector == kAudioHardwarePropertyDefaultSystemOutputDevice || !capture.running { capture.stop() }
-    match()
+    match(afresh: selector == kAudioHardwarePropertyDefaultSystemOutputDevice)
   }
 }
 

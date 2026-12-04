@@ -104,7 +104,6 @@
     let song = null; // { glow: [{ t, v }], rip: [{ t, v, x, y }] }, times in seconds
     let heard = null; // the same shape, filled by Glass Flood Live while it's connected; times on the wall clock
     let socket = null;
-    let absent = false; // Glass Flood Live isn't installed or isn't running
     let loadedFor = null;
 
     // A value's percentile within the song, 0 to 1.
@@ -252,7 +251,7 @@
     let count = 0;
     function link() {
       if (!(opts.beat !== "off" && live.playing() && !document.hidden)) return socket?.close();
-      if (socket || absent) return;
+      if (socket) return;
       const ws = (socket = new WebSocket("ws://127.0.0.1:47873"));
       ws.onopen = () => {
         heard = { glow: [], rip: [] };
@@ -267,10 +266,8 @@
         for (const list of [heard.glow, heard.rip]) if (list.length > 64) list.splice(0, 32);
         live.wake();
       };
-      ws.onclose = () => {
-        if (!heard) absent = true; // never connected: don't knock again this session
-        socket = heard = null;
-      };
+      // Not installed, or gone: the song analysis takes over until the next play or pause knocks again.
+      ws.onclose = () => (socket = heard = null);
     }
     document.addEventListener("visibilitychange", link);
     // The song position to draw: the wall clock for live hits, Spotify's clock
