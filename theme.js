@@ -95,9 +95,6 @@
   // then works the light out from the playback position: nothing is counted, so
   // seeking, skipping or a dropped frame can't put it out of sync.
   const beats = (() => {
-    // Spotify's clock runs this far behind the sound it plays (measured against a
-    // recording of its output, 50 to 80 ms), plus a frame to reach the screen.
-    const LEAD = 0.07;
     const ATTACK = 0.03; // the glow rises for 30 ms and peaks on the beat
     const GLOW = 0.16; // then falls away with this time constant (s)
     const LIFE = 1.2; // how long a ripple lasts (s)
@@ -131,8 +128,10 @@
     // The bass rule was fitted against a recording of real playback: a kick or
     // 808 shows up as a low third timbre value (the analysis's measure of how
     // much of the sound sits in the bass) that has just dropped from the hit
-    // before, on a loud hit the analysis is sure about. That picks about 5 real
-    // kicks in 6; brightness and loudness alone picked 1 in 3.
+    // before, on a loud hit the analysis is sure about. Most flashes it makes are
+    // real kicks, but the analysis only marks about 2 kicks in 3 at all (it
+    // misses ones under a vocal and the second of a quick pair), and a lower
+    // bar flashes on hits with no bass in them, so some kicks never flash.
     const BASS = 4.2; // how bass-heavy a hit must score to flash
     function build(analysis) {
       const all = analysis.segments || [];
@@ -244,8 +243,8 @@
     async function hear() {
       try {
         const ctx = new AudioContext();
-        await new Promise((r) => setTimeout(r, 400));
-        lag = ctx.outputLatency || 0;
+        await new Promise((r) => setTimeout(r, 1000)); // a new context reports 0 for its first few hundred ms
+        lag = Math.min(ctx.outputLatency || 0, 0.5);
         await ctx.close();
       } catch (err) {
         console.warn("[flood] couldn't read the speaker delay", err);
@@ -253,7 +252,7 @@
     }
     navigator.mediaDevices?.addEventListener("devicechange", () => opts.beat !== "off" && hear());
 
-    return { load, at, has, lag: () => lag, LEAD };
+    return { load, at, has, lag: () => lag };
   })();
 
   // ---- WebGL backdrop: Flow, and the visualizer's light ---------------------
@@ -394,7 +393,7 @@
         if (blend < 1) blend = Math.min(1, blend + step / FADE);
         // Cleared as soon as it stops pulsing, so a pause never freezes a flash.
         // The light waits for the sound to reach the ears. Sync nudges it later (+) or earlier (-).
-        beats.at(pulsing() ? (Spicetify.Player.getProgress() - opts.sync) / 1000 + beats.LEAD - beats.lag() : -1, fx);
+        beats.at(pulsing() ? (Spicetify.Player.getProgress() - opts.sync) / 1000 - beats.lag() : -1, fx);
         draw();
       }
       wake();
